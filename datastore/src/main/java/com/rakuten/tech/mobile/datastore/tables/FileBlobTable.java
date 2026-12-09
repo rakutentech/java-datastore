@@ -60,6 +60,7 @@ public class FileBlobTable implements BlobTable {
 
   private static final @NotNull Pattern BAD_BLOB_FILE_NAME = Pattern.compile("^\\..+$");
   private static final @NotNull String OPERATION_NOT_PERMITTED = "Operation not permitted";
+  private static final @NotNull String TMP_FILE_PREFIX = ".tmp";
   private final @NotNull FilenameFilter blobFilter;
   private final @NotNull File directory;
 
@@ -140,39 +141,39 @@ public class FileBlobTable implements BlobTable {
 
     checkCreateDirectory();
 
+    File tmpFile = null;
     FileOutputStream out = null;
     try {
-      final File tmpFile = new File(directory, "." + getBasenameForKey(codedKey) + ".tmp");
-      if (!tmpFile.exists() && !tmpFile.createNewFile()) {
-        throw new IOException("Could not encode file at " + tmpFile.getAbsolutePath());
-      }
-
+      tmpFile = File.createTempFile(TMP_FILE_PREFIX, null, directory);
       out = new FileOutputStream(tmpFile);
-      FileChannel channel = out.getChannel();
 
-      ByteBuffer slice = blob.slice();
-      int remaining = slice.remaining();
-      while (remaining > 0) {
-        int written = channel.write(slice);
-        if (written > 0) {
-          remaining -= written;
-        }
+      final FileChannel channel = out.getChannel();
+      final ByteBuffer slice = blob.slice();
+      while (slice.hasRemaining()) {
+        channel.write(slice);
       }
+      channel.force(true);
+      out.close();
 
-      quietlyClose(out);
-
-      remove(codedKey);
       final File file = new File(directory, getBasenameForKey(codedKey));
       if (!tmpFile.renameTo(file)) {
-        throw new IOException(String.format("Could not move file %s to %s",
-            tmpFile.getAbsolutePath(),
-            file.getAbsolutePath()));
+        // Some platforms, e.g. Windows, refuse to rename over an existing file.
+        remove(codedKey);
+        if (!tmpFile.renameTo(file)) {
+          throw new IOException(String.format("Could not move file %s to %s",
+              tmpFile.getAbsolutePath(),
+              file.getAbsolutePath()));
+        }
       }
+      tmpFile = null;
     } catch (SecurityException e) {
       throw new IOException(OPERATION_NOT_PERMITTED, e);
 
     } finally {
       quietlyClose(out);
+      if (tmpFile != null && !tmpFile.delete()) {
+        tmpFile.deleteOnExit();
+      }
     }
   }
 
