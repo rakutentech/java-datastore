@@ -17,11 +17,13 @@
 package com.rakuten.tech.mobile.datastore.tables;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rakuten.tech.mobile.datastore.keys.CodedKey;
 import com.rakuten.tech.mobile.datastore.keys.Utf8KeyCoder;
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
@@ -63,6 +65,28 @@ class FileBlobTableSpec extends BlobTableSpecBase {
     setTable(null);
     fileTable = null;
     FileUtils.deleteDirectory(temporaryFolder);
+  }
+
+  @Nested
+  @DisplayName("When a file is too large to fit in a buffer")
+  class TooLarge {
+
+    @BeforeEach
+    void beforeEach() throws IOException {
+      fileTable.put(KEY, ByteBuffer.wrap(new byte[]{1, 2, 3}));
+
+      final File[] files = new File(temporaryFolder, TABLE_NAME).listFiles();
+      assertThat(files).hasSize(1);
+      try (RandomAccessFile file = new RandomAccessFile(files[0], "rw")) {
+        file.setLength(Integer.MAX_VALUE + 1L);
+      }
+    }
+
+    @Test
+    @DisplayName("Requesting the value throws")
+    void get() {
+      assertThatThrownBy(() -> fileTable.get(KEY)).isInstanceOf(IOException.class);
+    }
   }
 
   @Nested

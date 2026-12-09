@@ -19,6 +19,7 @@ package com.rakuten.tech.mobile.datastore.tables;
 import com.rakuten.tech.mobile.datastore.keys.CodedKey;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import java.io.Closeable;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
@@ -106,18 +107,24 @@ public class FileBlobTable implements BlobTable {
 
       is = new FileInputStream(file);
 
-      final int length = (int) file.length();
-      byte[] bytes = new byte[length];
-      int offset = 0;
-      while (offset < length) {
-        int l = is.read(bytes, offset, length - offset);
-        if (l == -1) {
-          break;
-        }
-        offset += l;
+      final FileChannel channel = is.getChannel();
+
+      final long size = channel.size();
+      if (size > Integer.MAX_VALUE) {
+        throw new IOException(String.format("File %s is too large to be read: %d bytes",
+            file.getAbsolutePath(),
+            size));
       }
 
-      return ByteBuffer.wrap(bytes);
+      final ByteBuffer blob = ByteBuffer.allocate((int) size);
+      while (blob.hasRemaining()) {
+        if (channel.read(blob) == -1) {
+          throw new EOFException("Unexpected end of file at " + file.getAbsolutePath());
+        }
+      }
+      blob.flip();
+
+      return blob;
     } catch (FileNotFoundException e) {
       return null;
 
