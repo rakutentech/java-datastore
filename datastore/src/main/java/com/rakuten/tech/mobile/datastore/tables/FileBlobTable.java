@@ -19,6 +19,7 @@ package com.rakuten.tech.mobile.datastore.tables;
 import com.rakuten.tech.mobile.datastore.keys.CodedKey;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import java.io.Closeable;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
@@ -60,6 +61,7 @@ public class FileBlobTable implements BlobTable {
 
   private static final @NotNull Pattern BAD_BLOB_FILE_NAME = Pattern.compile("^\\..+$");
   private static final @NotNull String OPERATION_NOT_PERMITTED = "Operation not permitted";
+  private static final @NotNull String TMP_FILE_PREFIX = ".tmp";
   private final @NotNull FilenameFilter blobFilter;
   private final @NotNull File directory;
 
@@ -105,18 +107,24 @@ public class FileBlobTable implements BlobTable {
 
       is = new FileInputStream(file);
 
-      final int length = (int) file.length();
-      byte[] bytes = new byte[length];
-      int offset = 0;
-      while (offset < length) {
-        int l = is.read(bytes, offset, length - offset);
-        if (l == -1) {
-          break;
-        }
-        offset += l;
+      final FileChannel channel = is.getChannel();
+
+      final long size = channel.size();
+      if (size > Integer.MAX_VALUE) {
+        throw new IOException(String.format("File %s is too large to be read: %d bytes",
+            file.getAbsolutePath(),
+            size));
       }
 
-      return ByteBuffer.wrap(bytes);
+      final ByteBuffer blob = ByteBuffer.allocate((int) size);
+      while (blob.hasRemaining()) {
+        if (channel.read(blob) == -1) {
+          throw new EOFException("Unexpected end of file at " + file.getAbsolutePath());
+        }
+      }
+      blob.flip();
+
+      return blob;
     } catch (FileNotFoundException e) {
       return null;
 
@@ -140,39 +148,39 @@ public class FileBlobTable implements BlobTable {
 
     checkCreateDirectory();
 
+    File tmpFile = null;
     FileOutputStream out = null;
     try {
-      final File tmpFile = new File(directory, "." + getBasenameForKey(codedKey) + ".tmp");
-      if (!tmpFile.exists() && !tmpFile.createNewFile()) {
-        throw new IOException("Could not encode file at " + tmpFile.getAbsolutePath());
-      }
-
+      tmpFile = File.createTempFile(TMP_FILE_PREFIX, null, directory);
       out = new FileOutputStream(tmpFile);
-      FileChannel channel = out.getChannel();
 
-      ByteBuffer slice = blob.slice();
-      int remaining = slice.remaining();
-      while (remaining > 0) {
-        int written = channel.write(slice);
-        if (written > 0) {
-          remaining -= written;
-        }
+      final FileChannel channel = out.getChannel();
+      final ByteBuffer slice = blob.slice();
+      while (slice.hasRemaining()) {
+        channel.write(slice);
       }
+      channel.force(true);
+      out.close();
 
-      quietlyClose(out);
-
-      remove(codedKey);
       final File file = new File(directory, getBasenameForKey(codedKey));
       if (!tmpFile.renameTo(file)) {
-        throw new IOException(String.format("Could not move file %s to %s",
-            tmpFile.getAbsolutePath(),
-            file.getAbsolutePath()));
+        // Some platforms, e.g. Windows, refuse to rename over an existing file.
+        remove(codedKey);
+        if (!tmpFile.renameTo(file)) {
+          throw new IOException(String.format("Could not move file %s to %s",
+              tmpFile.getAbsolutePath(),
+              file.getAbsolutePath()));
+        }
       }
+      tmpFile = null;
     } catch (SecurityException e) {
       throw new IOException(OPERATION_NOT_PERMITTED, e);
 
     } finally {
       quietlyClose(out);
+      if (tmpFile != null && !tmpFile.delete()) {
+        tmpFile.deleteOnExit();
+      }
     }
   }
 

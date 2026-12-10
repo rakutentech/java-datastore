@@ -91,5 +91,42 @@ class CodedKeySpec {
       COPIED_BYTES[0] ^= 0x3f;
       assertThat(new CodedKey(COPIED_BYTES)).isNotEqualByComparingTo(new CodedKey(BYTES));
     }
+
+    @Test
+    @DisplayName("Keys are ordered by their first differing byte")
+    void compareToFirstDifference() {
+      final CodedKey lower = new CodedKey(new byte[]{1, 2, 3});
+      final CodedKey higher = new CodedKey(new byte[]{1, 3, 0});
+      assertThat(lower).isLessThan(higher);
+      assertThat(higher).isGreaterThan(lower);
+    }
+
+    @Test
+    @DisplayName("Bytes are compared as unsigned values")
+    void compareToUnsigned() {
+      final CodedKey lower = new CodedKey(new byte[]{0x7f});
+      final CodedKey higher = new CodedKey(new byte[]{(byte) 0x80});
+      assertThat(lower).isLessThan(higher);
+      assertThat(higher).isGreaterThan(lower);
+    }
+
+    @Test
+    @DisplayName("A key sorts before any longer key it is a prefix of")
+    void compareToPrefix() {
+      final CodedKey prefix = new CodedKey(new byte[]{1, 2});
+      final CodedKey longer = new CodedKey(new byte[]{1, 2, 0});
+      assertThat(prefix).isLessThan(longer);
+      assertThat(longer).isGreaterThan(prefix);
+    }
+
+    @Test
+    @DisplayName("Different keys with the same hash value are still ordered")
+    void compareToHashCollision() {
+      final CodedKey lower = new CodedKey(new byte[]{0, 31});
+      final CodedKey higher = new CodedKey(new byte[]{1, 0});
+      assertThat(lower.hashCode()).isEqualTo(higher.hashCode());
+      assertThat(lower).isLessThan(higher);
+      assertThat(higher).isGreaterThan(lower);
+    }
   }
 }

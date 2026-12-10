@@ -61,7 +61,14 @@ public final class CodedKey implements Comparable<CodedKey> {
 
   @Override
   public int compareTo(final @NotNull CodedKey codedKey) {
-    return Arrays.equals(bytes, codedKey.bytes) ? 0
-        : Arrays.hashCode(bytes) < Arrays.hashCode(codedKey.bytes) ? 1 : -1;
+    final byte[] other = codedKey.bytes;
+    final int length = Math.min(bytes.length, other.length);
+    for (int i = 0; i < length; i++) {
+      final int diff = (bytes[i] & 0xff) - (other[i] & 0xff);
+      if (diff != 0) {
+        return diff;
+      }
+    }
+    return bytes.length - other.length;
   }
 }
